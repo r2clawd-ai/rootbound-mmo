@@ -1,0 +1,1406 @@
+ROOTBOUND PHASE 1 - ALL CODE (Copy-Paste Ready)
+================================================
+
+FILE 1/6: JobSystemModule
+Location: ServerScriptService/Modules/JobSystemModule
+Lines: 199
+
+--!strict
+-- JobSystemModule.lua
+-- Defines jobs, base stats, scaling, auto-attack profiles, and weapon skills.
+
+local JobSystem = {}
+
+export type Stats = {
+	STR: number,
+	DEX: number,
+	VIT: number,
+	INT: number,
+	MND: number,
+	MAXHP: number,
+	MAXMP: number,
+	Attack: number,
+	Defense: number,
+	MagicAttack: number,
+	MagicDefense: number,
+	Accuracy: number,
+	Evasion: number,
+	Haste: number, -- affects auto-attack delay
+}
+
+export type SkillDef = {
+	Id: string,
+	Name: string,
+	TPcost: number,
+	Cooldown: number,
+	Kind: "Physical" | "Magical" | "Utility",
+	Power: number, -- multiplier-ish
+	Target: "Enemy" | "Self" | "Ally",
+}
+
+export type JobDef = {
+	Id: string,
+	DisplayName: string,
+	BaseStats: Stats,
+	PerLevel: { [string]: number }, -- stat increments (simple)
+	AutoAttack: {
+		Delay: number, -- seconds between swings before haste
+		TPgain: number, -- TP gained per hit
+		Power: number, -- base hit power
+		AccuracyBonus: number,
+	},
+	Skills: { SkillDef },
+	Resource: "MP" | "None",
+}
+
+local JOBS: { [string]: JobDef } = {}
+
+local function stats(t: any): Stats
+	return t :: Stats
+end
+
+JOBS.Warrior = {
+	Id = "Warrior",
+	DisplayName = "Warrior",
+	Resource = "None",
+	BaseStats = stats({
+		STR = 10, DEX = 6, VIT = 10, INT = 3, MND = 3,
+		MAXHP = 140, MAXMP = 0,
+		Attack = 14, Defense = 12, MagicAttack = 2, MagicDefense = 6,
+		Accuracy = 10, Evasion = 6, Haste = 0,
+	}),
+	PerLevel = { STR = 2, VIT = 2, DEX = 1, Attack = 2, Defense = 2, MAXHP = 18, Accuracy = 1 },
+	AutoAttack = { Delay = 2.2, TPgain = 12, Power = 1.05, AccuracyBonus = 1 },
+	Skills = {
+		{ Id="WS_SUNDER", Name="Sunder", TPcost=100, Cooldown=8, Kind="Physical", Power=2.1, Target="Enemy" },
+		{ Id="WS_GUARD", Name="Guard Stance", TPcost=100, Cooldown=14, Kind="Utility", Power=0, Target="Self" },
+	}
+}
+
+JOBS.Monk = {
+	Id = "Monk",
+	DisplayName = "Monk",
+	Resource = "None",
+	BaseStats = stats({
+		STR = 8, DEX = 10, VIT = 8, INT = 3, MND = 4,
+		MAXHP = 130, MAXMP = 0,
+		Attack = 12, Defense = 10, MagicAttack = 2, MagicDefense = 6,
+		Accuracy = 12, Evasion = 10, Haste = 5,
+	}),
+	PerLevel = { STR = 2, DEX = 2, VIT = 1, Attack = 2, MAXHP = 16, Accuracy = 2, Evasion = 1, Haste = 1 },
+	AutoAttack = { Delay = 1.8, TPgain = 10, Power = 0.95, AccuracyBonus = 2 },
+	Skills = {
+		{ Id="WS_PALM", Name="Palm Strike", TPcost=100, Cooldown=7, Kind="Physical", Power=2.0, Target="Enemy" },
+		{ Id="WS_FOCUS", Name="Focus", TPcost=100, Cooldown=16, Kind="Utility", Power=0, Target="Self" },
+	}
+}
+
+JOBS.WhiteMage = {
+	Id = "WhiteMage",
+	DisplayName = "White Mage",
+	Resource = "MP",
+	BaseStats = stats({
+		STR = 3, DEX = 5, VIT = 6, INT = 6, MND = 12,
+		MAXHP = 110, MAXMP = 90,
+		Attack = 6, Defense = 7, MagicAttack = 8, MagicDefense = 12,
+		Accuracy = 8, Evasion = 7, Haste = 0,
+	}),
+	PerLevel = { MND = 2, INT = 1, VIT = 1, MagicAttack = 2, MagicDefense = 2, MAXHP = 12, MAXMP = 14 },
+	AutoAttack = { Delay = 2.4, TPgain = 10, Power = 0.8, AccuracyBonus = 0 },
+	Skills = {
+		{ Id="WS_SMITE", Name="Sanctified Smite", TPcost=100, Cooldown=10, Kind="Magical", Power=1.8, Target="Enemy" },
+		{ Id="WS_CURE", Name="Cure", TPcost=100, Cooldown=12, Kind="Utility", Power=1.7, Target="Self" },
+	}
+}
+
+JOBS.BlackMage = {
+	Id = "BlackMage",
+	DisplayName = "Black Mage",
+	Resource = "MP",
+	BaseStats = stats({
+		STR = 3, DEX = 5, VIT = 5, INT = 14, MND = 6,
+		MAXHP = 105, MAXMP = 100,
+		Attack = 6, Defense = 6, MagicAttack = 14, MagicDefense = 10,
+		Accuracy = 8, Evasion = 7, Haste = 0,
+	}),
+	PerLevel = { INT = 2, MND = 1, MagicAttack = 3, MAXHP = 10, MAXMP = 16, MagicDefense = 1 },
+	AutoAttack = { Delay = 2.6, TPgain = 10, Power = 0.75, AccuracyBonus = 0 },
+	Skills = {
+		{ Id="WS_EMBER", Name="Ember Burst", TPcost=100, Cooldown=9, Kind="Magical", Power=2.2, Target="Enemy" },
+		{ Id="WS_SHIELD", Name="Mana Ward", TPcost=100, Cooldown=16, Kind="Utility", Power=0, Target="Self" },
+	}
+}
+
+JOBS.Thief = {
+	Id = "Thief",
+	DisplayName = "Thief",
+	Resource = "None",
+	BaseStats = stats({
+		STR = 6, DEX = 12, VIT = 7, INT = 4, MND = 4,
+		MAXHP = 120, MAXMP = 0,
+		Attack = 10, Defense = 8, MagicAttack = 3, MagicDefense = 7,
+		Accuracy = 13, Evasion = 12, Haste = 6,
+	}),
+	PerLevel = { DEX = 2, STR = 1, VIT = 1, Attack = 2, Accuracy = 2, Evasion = 2, MAXHP = 14, Haste = 1 },
+	AutoAttack = { Delay = 1.9, TPgain = 11, Power = 0.9, AccuracyBonus = 3 },
+	Skills = {
+		{ Id="WS_BACKSTAB", Name="Backstab", TPcost=100, Cooldown=8, Kind="Physical", Power=2.3, Target="Enemy" },
+		{ Id="WS_EVADE", Name="Smoke Veil", TPcost=100, Cooldown=18, Kind="Utility", Power=0, Target="Self" },
+	}
+}
+
+function JobSystem.IsValidJob(jobId: string): boolean
+	return JOBS[jobId] ~= nil
+end
+
+function JobSystem.GetJob(jobId: string): JobDef
+	assert(JOBS[jobId], ("Unknown job: %s"):format(jobId))
+	return JOBS[jobId]
+end
+
+function JobSystem.GetAllJobs(): { [string]: JobDef }
+	return JOBS
+end
+
+function JobSystem.ComputeStats(jobId: string, level: number): Stats
+	local job = JobSystem.GetJob(jobId)
+	local base = job.BaseStats
+	local per = job.PerLevel
+
+	local function add(key: string, v: number): number
+		return (base :: any)[key] + (per[key] or 0) * math.max(level - 1, 0)
+	end
+
+	local s = stats({
+		STR = add("STR", base.STR),
+		DEX = add("DEX", base.DEX),
+		VIT = add("VIT", base.VIT),
+		INT = add("INT", base.INT),
+		MND = add("MND", base.MND),
+
+		MAXHP = add("MAXHP", base.MAXHP),
+		MAXMP = add("MAXMP", base.MAXMP),
+
+		Attack = add("Attack", base.Attack),
+		Defense = add("Defense", base.Defense),
+		MagicAttack = add("MagicAttack", base.MagicAttack),
+		MagicDefense = add("MagicDefense", base.MagicDefense),
+
+		Accuracy = add("Accuracy", base.Accuracy),
+		Evasion = add("Evasion", base.Evasion),
+		Haste = add("Haste", base.Haste),
+	})
+	return s
+end
+
+function JobSystem.GetSkill(jobId: string, skillId: string): SkillDef?
+	local job = JobSystem.GetJob(jobId)
+	for _, sk in ipairs(job.Skills) do
+		if sk.Id == skillId then
+			return sk
+		end
+	end
+	return nil
+end
+
+return JobSystem
+
+================================================
+
+FILE 2/6: CharacterDataModule
+Location: ServerScriptService/Modules/CharacterDataModule
+Lines: 233
+
+--!strict
+-- CharacterDataModule.lua
+-- Owns player profiles (job, level, xp, HP/MP/TP) + persistence + safe getters/setters.
+
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+
+local JobSystem = require(script.Parent.JobSystemModule)
+
+local CharacterData = {}
+
+export type Profile = {
+	Version: number,
+	Name: string,
+	JobId: string,
+	Level: number,
+	XP: number,
+	HP: number,
+	MP: number,
+	TP: number, -- 0..300 (Phase 1)
+	LastSaveUnix: number,
+}
+
+local STORE_NAME = "ROOTBOUND_Profile_v1"
+local store = DataStoreService:GetDataStore(STORE_NAME)
+
+local PROFILES: { [number]: Profile } = {}
+local DIRTY: { [number]: boolean } = {}
+
+local function nowUnix(): number
+	return os.time()
+end
+
+local function clamp(n: number, a: number, b: number): number
+	if n < a then return a end
+	if n > b then return b end
+	return n
+end
+
+local function xpToNext(level: number): number
+	-- Simple MMO-like curve for Phase 1
+	return math.floor(75 + (level - 1) * 35 + (level - 1) * (level - 1) * 4)
+end
+
+function CharacterData.XPToNext(level: number): number
+	return xpToNext(level)
+end
+
+function CharacterData.HasProfile(player: Player): boolean
+	return PROFILES[player.UserId] ~= nil
+end
+
+function CharacterData.GetProfile(player: Player): Profile
+	local p = PROFILES[player.UserId]
+	assert(p, "Profile not loaded")
+	return p
+end
+
+function CharacterData.GetDerivedStats(player: Player)
+	local prof = CharacterData.GetProfile(player)
+	return JobSystem.ComputeStats(prof.JobId, prof.Level)
+end
+
+local function defaultProfile(player: Player, chosenName: string, jobId: string): Profile
+	local lvl = 1
+	local st = JobSystem.ComputeStats(jobId, lvl)
+	local mp = st.MAXMP
+	return {
+		Version = 1,
+		Name = chosenName,
+		JobId = jobId,
+		Level = lvl,
+		XP = 0,
+		HP = st.MAXHP,
+		MP = mp,
+		TP = 0,
+		LastSaveUnix = nowUnix(),
+	}
+end
+
+local function sanitizeLoadedProfile(player: Player, data: any): Profile?
+	if type(data) ~= "table" then
+		return nil
+	end
+	if type(data.JobId) ~= "string" or not JobSystem.IsValidJob(data.JobId) then
+		return nil
+	end
+	local lvl = tonumber(data.Level) or 1
+	lvl = math.max(1, math.floor(lvl))
+
+	local st = JobSystem.ComputeStats(data.JobId, lvl)
+	local prof: Profile = {
+		Version = 1,
+		Name = tostring(data.Name or player.Name),
+		JobId = data.JobId,
+		Level = lvl,
+		XP = math.max(0, math.floor(tonumber(data.XP) or 0)),
+		HP = clamp(math.floor(tonumber(data.HP) or st.MAXHP), 0, st.MAXHP),
+		MP = clamp(math.floor(tonumber(data.MP) or st.MAXMP), 0, st.MAXMP),
+		TP = clamp(math.floor(tonumber(data.TP) or 0), 0, 300),
+		LastSaveUnix = tonumber(data.LastSaveUnix) or nowUnix(),
+	}
+	return prof
+end
+
+function CharacterData.LoadOrCreate(player: Player)
+	local userId = player.UserId
+	local key = tostring(userId)
+
+	local loaded: any = nil
+	local ok, err = pcall(function()
+		loaded = store:GetAsync(key)
+	end)
+
+	if ok and loaded ~= nil then
+		local prof = sanitizeLoadedProfile(player, loaded)
+		if prof then
+			PROFILES[userId] = prof
+			DIRTY[userId] = false
+			return
+		end
+	end
+
+	-- No profile yet: wait for CreateCharacter to call CreateNewProfile.
+	PROFILES[userId] = nil
+	DIRTY[userId] = false
+end
+
+function CharacterData.CreateNewProfile(player: Player, chosenName: string, jobId: string): Profile
+	assert(JobSystem.IsValidJob(jobId), "Invalid jobId")
+	local userId = player.UserId
+
+	local prof = defaultProfile(player, chosenName, jobId)
+	PROFILES[userId] = prof
+	DIRTY[userId] = true
+	return prof
+end
+
+function CharacterData.MarkDirty(player: Player)
+	DIRTY[player.UserId] = true
+end
+
+function CharacterData.SetTP(player: Player, value: number)
+	local prof = CharacterData.GetProfile(player)
+	prof.TP = clamp(math.floor(value), 0, 300)
+	CharacterData.MarkDirty(player)
+end
+
+function CharacterData.AddTP(player: Player, delta: number)
+	local prof = CharacterData.GetProfile(player)
+	CharacterData.SetTP(player, prof.TP + delta)
+end
+
+function CharacterData.SetHP(player: Player, value: number)
+	local prof = CharacterData.GetProfile(player)
+	local st = JobSystem.ComputeStats(prof.JobId, prof.Level)
+	prof.HP = clamp(math.floor(value), 0, st.MAXHP)
+	CharacterData.MarkDirty(player)
+end
+
+function CharacterData.SetMP(player: Player, value: number)
+	local prof = CharacterData.GetProfile(player)
+	local st = JobSystem.ComputeStats(prof.JobId, prof.Level)
+	prof.MP = clamp(math.floor(value), 0, st.MAXMP)
+	CharacterData.MarkDirty(player)
+end
+
+function CharacterData.HealToFull(player: Player)
+	local prof = CharacterData.GetProfile(player)
+	local st = JobSystem.ComputeStats(prof.JobId, prof.Level)
+	prof.HP = st.MAXHP
+	prof.MP = st.MAXMP
+	prof.TP = 0
+	CharacterData.MarkDirty(player)
+end
+
+function CharacterData.AwardXP(player: Player, amount: number): (boolean, number)
+	local prof = CharacterData.GetProfile(player)
+	amount = math.max(0, math.floor(amount))
+	if amount == 0 then
+		return false, prof.Level
+	end
+
+	prof.XP += amount
+	local leveled = false
+
+	while prof.XP >= xpToNext(prof.Level) do
+		prof.XP -= xpToNext(prof.Level)
+		prof.Level += 1
+		leveled = true
+
+		-- On level up: refill HP/MP for Phase 1
+		local st = JobSystem.ComputeStats(prof.JobId, prof.Level)
+		prof.HP = st.MAXHP
+		prof.MP = st.MAXMP
+	end
+
+	CharacterData.MarkDirty(player)
+	return leveled, prof.Level
+end
+
+function CharacterData.Save(player: Player)
+	local userId = player.UserId
+	local prof = PROFILES[userId]
+	if not prof then return end
+	if not DIRTY[userId] then return end
+
+	prof.LastSaveUnix = nowUnix()
+	local key = tostring(userId)
+
+	local ok, err = pcall(function()
+		store:SetAsync(key, prof)
+	end)
+	if ok then
+		DIRTY[userId] = false
+	else
+		warn("Save failed for", player, err)
+	end
+end
+
+function CharacterData.SaveAll()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		CharacterData.Save(plr)
+	end
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+	CharacterData.Save(plr)
+	PROFILES[plr.UserId] = nil
+	DIRTY[plr.UserId] = nil
+end)
+
+return CharacterData
+
+================================================
+
+FILE 3/6: EnemyModule
+Location: ServerScriptService/Modules/EnemyModule
+Lines: 240
+
+--!strict
+-- EnemyModule.lua
+-- Spawns enemies as Models with an internal state table.
+-- Provides: SpawnEnemy, GetEnemyState, DamageEnemy, DespawnEnemy, simple AI leash.
+
+local RunService = game:GetService("RunService")
+local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
+
+local EnemyModule = {}
+
+export type EnemyDef = {
+	Id: string,
+	DisplayName: string,
+	Level: number,
+	MaxHP: number,
+	Attack: number,
+	Defense: number,
+	Accuracy: number,
+	Evasion: number,
+	XPValue: number,
+	AutoAttackDelay: number,
+	TPgainOnHit: number,
+	MoveSpeed: number,
+	LeashRange: number,
+	AggroRange: number,
+}
+
+export type EnemyState = {
+	Guid: string,
+	Def: EnemyDef,
+	Model: Model,
+	HP: number,
+	SpawnCFrame: CFrame,
+	TargetUserId: number?,
+	NextAttackAt: number,
+	Alive: boolean,
+}
+
+local ENEMIES: { [string]: EnemyDef } = {
+	Rootling = {
+		Id="Rootling", DisplayName="Rootling",
+		Level=1, MaxHP=80, Attack=8, Defense=5, Accuracy=9, Evasion=6,
+		XPValue=30, AutoAttackDelay=2.4, TPgainOnHit=10,
+		MoveSpeed=10, LeashRange=90, AggroRange=40,
+	},
+	SapStalker = {
+		Id="SapStalker", DisplayName="Sap Stalker",
+		Level=3, MaxHP=140, Attack=12, Defense=8, Accuracy=11, Evasion=10,
+		XPValue=55, AutoAttackDelay=2.0, TPgainOnHit=11,
+		MoveSpeed=12, LeashRange=110, AggroRange=55,
+	},
+	ThornBeast = {
+		Id="ThornBeast", DisplayName="Thorn Beast",
+		Level=5, MaxHP=260, Attack=18, Defense=12, Accuracy=12, Evasion=8,
+		XPValue=95, AutoAttackDelay=2.6, TPgainOnHit=12,
+		MoveSpeed=9, LeashRange=130, AggroRange=60,
+	},
+}
+
+local ACTIVE: { [string]: EnemyState } = {}
+
+local function guid(): string
+	return tostring(math.random(100000, 999999)) .. "-" .. tostring(os.clock())
+end
+
+local function makeEnemyModel(def: EnemyDef): Model
+	-- Simple placeholder model: a Part with Humanoid for pathing + health display.
+	local m = Instance.new("Model")
+	m.Name = def.DisplayName
+
+	local root = Instance.new("Part")
+	root.Name = "HumanoidRootPart"
+	root.Size = Vector3.new(3, 3, 3)
+	root.Anchored = false
+	root.CanCollide = true
+	root.Parent = m
+
+	local hum = Instance.new("Humanoid")
+	hum.Name = "Humanoid"
+	hum.MaxHealth = def.MaxHP
+	hum.Health = def.MaxHP
+	hum.WalkSpeed = def.MoveSpeed
+	hum.Parent = m
+
+	m.PrimaryPart = root
+
+	-- Make it stand up
+	local head = Instance.new("Part")
+	head.Name = "Head"
+	head.Size = Vector3.new(2, 1, 2)
+	head.CanCollide = true
+	head.Parent = m
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = root
+	weld.Part1 = head
+	weld.Parent = root
+	head.Position = root.Position + Vector3.new(0, 2, 0)
+
+	return m
+end
+
+function EnemyModule.GetEnemyDef(enemyId: string): EnemyDef
+	local def = ENEMIES[enemyId]
+	assert(def, "Unknown enemyId: " .. enemyId)
+	return def
+end
+
+function EnemyModule.GetEnemyState(enemyGuid: string): EnemyState?
+	return ACTIVE[enemyGuid]
+end
+
+function EnemyModule.ListActive(): { [string]: EnemyState }
+	return ACTIVE
+end
+
+function EnemyModule.SpawnEnemy(enemyId: string, spawnCFrame: CFrame): EnemyState
+	local def = EnemyModule.GetEnemyDef(enemyId)
+	local m = makeEnemyModel(def)
+	m:PivotTo(spawnCFrame)
+	m.Parent = workspace
+
+	local g = guid()
+	local st: EnemyState = {
+		Guid = g,
+		Def = def,
+		Model = m,
+		HP = def.MaxHP,
+		SpawnCFrame = spawnCFrame,
+		TargetUserId = nil,
+		NextAttackAt = 0,
+		Alive = true,
+	}
+
+	ACTIVE[g] = st
+
+	-- Cleanup on humanoid death (e.g., if something else kills it)
+	local hum = m:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Died:Connect(function()
+			if ACTIVE[g] then
+				EnemyModule.DespawnEnemy(g, 2)
+			end
+		end)
+	end
+
+	return st
+end
+
+function EnemyModule.DamageEnemy(enemyGuid: string, amount: number): number
+	local st = ACTIVE[enemyGuid]
+	if not st or not st.Alive then return 0 end
+	amount = math.max(0, math.floor(amount))
+	if amount == 0 then return 0 end
+
+	st.HP = math.max(0, st.HP - amount)
+
+	local hum = st.Model:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Health = st.HP
+	end
+
+	if st.HP <= 0 then
+		st.Alive = false
+	end
+	return st.HP
+end
+
+function EnemyModule.DespawnEnemy(enemyGuid: string, delaySeconds: number?)
+	local st = ACTIVE[enemyGuid]
+	if not st then return end
+	ACTIVE[enemyGuid] = nil
+
+	if st.Model then
+		if delaySeconds and delaySeconds > 0 then
+			Debris:AddItem(st.Model, delaySeconds)
+		else
+			st.Model:Destroy()
+		end
+	end
+end
+
+local function nearestPlayerTo(pos: Vector3, range: number): Player?
+	local best: Player? = nil
+	local bestDist = range
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local ch = plr.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		if hrp and hum and hum.Health > 0 then
+			local d = (hrp.Position - pos).Magnitude
+			if d <= bestDist then
+				bestDist = d
+				best = plr
+			end
+		end
+	end
+	return best
+end
+
+-- Very simple server AI: acquire target in aggro range; leash back if too far.
+RunService.Heartbeat:Connect(function(_dt)
+	for _, st in pairs(ACTIVE) do
+		if st.Model and st.Model.Parent and st.Alive then
+			local root = st.Model.PrimaryPart
+			local hum = st.Model:FindFirstChildOfClass("Humanoid")
+			if not root or not hum then
+				continue
+			end
+
+			local distFromSpawn = (root.Position - st.SpawnCFrame.Position).Magnitude
+			if distFromSpawn > st.Def.LeashRange then
+				st.TargetUserId = nil
+				hum:MoveTo(st.SpawnCFrame.Position)
+				continue
+			end
+
+			-- Acquire target if none
+			if not st.TargetUserId then
+				local p = nearestPlayerTo(root.Position, st.Def.AggroRange)
+				if p then
+					st.TargetUserId = p.UserId
+				end
+			else
+				local p = Players:GetPlayerByUserId(st.TargetUserId)
+				local ch = p and p.Character
+				local phrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local phum = ch and ch:FindFirstChildOfClass("Humanoid")
+				if (not p) or (not phrp) or (not phum) or phum.Health <= 0 then
+					st.TargetUserId = nil
+				else
+					hum:MoveTo(phrp.Position)
+				end
+			end
+		end
+	end
+end)
+
+return EnemyModule
+
+================================================
+
+FILE 4/6: CombatSystemModule
+Location: ServerScriptService/Modules/CombatSystemModule
+Lines: 369
+
+--!strict
+-- CombatSystemModule.lua
+-- Server-authoritative combat: auto-attacks, TP, skills, XP awards.
+
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local CombatRequest = Remotes:WaitForChild("CombatRequest") :: RemoteEvent
+local CombatUpdate = Remotes:WaitForChild("CombatUpdate") :: RemoteEvent
+
+local JobSystem = require(script.Parent.JobSystemModule)
+local CharacterData = require(script.Parent.CharacterDataModule)
+local EnemyModule = require(script.Parent.EnemyModule)
+
+local Combat = {}
+
+type Cooldowns = { [string]: number }
+
+type PlayerCombatState = {
+	TargetGuid: string?,
+	InCombat: boolean,
+	NextAutoAt: number,
+	Cooldowns: Cooldowns,
+	LastUpdateAt: number,
+}
+
+local PLAYER_STATE: { [number]: PlayerCombatState } = {}
+
+local function now(): number
+	return os.clock()
+end
+
+local function clamp(n: number, a: number, b: number): number
+	if n < a then return a end
+	if n > b then return b end
+	return n
+end
+
+local function getState(plr: Player): PlayerCombatState
+	local st = PLAYER_STATE[plr.UserId]
+	if not st then
+		st = { TargetGuid=nil, InCombat=false, NextAutoAt=0, Cooldowns={}, LastUpdateAt=0 }
+		PLAYER_STATE[plr.UserId] = st
+	end
+	return st
+end
+
+local function isAliveCharacter(plr: Player): boolean
+	local ch = plr.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	return hum ~= nil and hum.Health > 0
+end
+
+local function distanceToEnemy(plr: Player, enemy: EnemyModule.EnemyState): number
+	local ch = plr.Character
+	local hrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local eroot = enemy.Model and enemy.Model.PrimaryPart
+	if not hrp or not eroot then
+		return math.huge
+	end
+	return (hrp.Position - eroot.Position).Magnitude
+end
+
+local function sendPlayerUpdate(plr: Player, payload: any)
+	CombatUpdate:FireClient(plr, payload)
+end
+
+local function sendAll(payload: any)
+	CombatUpdate:FireAllClients(payload)
+end
+
+local function computePhysicalDamage(attAtk: number, def: number, power: number): number
+	local raw = (attAtk * power) - (def * 0.7)
+	return math.max(1, math.floor(raw + math.random(0, 3)))
+end
+
+local function computeMagicalDamage(mAtk: number, mDef: number, power: number): number
+	local raw = (mAtk * power) - (mDef * 0.6)
+	return math.max(1, math.floor(raw + math.random(0, 4)))
+end
+
+local function hitCheck(acc: number, eva: number): boolean
+	local chance = clamp(0.75 + (acc - eva) * 0.02, 0.1, 0.95)
+	return math.random() < chance
+end
+
+local function onEnemyKilled(killer: Player, enemy: EnemyModule.EnemyState)
+	-- Award XP + reset combat
+	local profOk = CharacterData.HasProfile(killer)
+	if profOk then
+		local leveled, newLevel = CharacterData.AwardXP(killer, enemy.Def.XPValue)
+		sendPlayerUpdate(killer, {
+			Type = "XP",
+			Amount = enemy.Def.XPValue,
+			Leveled = leveled,
+			NewLevel = newLevel,
+			ToNext = CharacterData.XPToNext(newLevel),
+		})
+	end
+
+	-- Broadcast death (optional)
+	sendAll({ Type="EnemyDied", Guid=enemy.Guid })
+
+	EnemyModule.DespawnEnemy(enemy.Guid, 2)
+end
+
+local function tryAutoAttack(plr: Player, pst: PlayerCombatState)
+	if not pst.TargetGuid then return end
+	if not isAliveCharacter(plr) then return end
+
+	local enemy = EnemyModule.GetEnemyState(pst.TargetGuid)
+	if not enemy or not enemy.Alive then
+		pst.TargetGuid = nil
+		pst.InCombat = false
+		return
+	end
+
+	-- Range check
+	if distanceToEnemy(plr, enemy) > 12 then
+		return
+	end
+
+	local prof = CharacterData.GetProfile(plr)
+	local stats = CharacterData.GetDerivedStats(plr)
+	local job = JobSystem.GetJob(prof.JobId)
+
+	-- Attack timer with haste
+	local haste = stats.Haste / 100
+	local delay = job.AutoAttack.Delay * (1 - math.clamp(haste, 0, 0.35))
+	if now() < pst.NextAutoAt then return end
+	pst.NextAutoAt = now() + delay
+
+	-- Hit roll
+	local hit = hitCheck(stats.Accuracy + job.AutoAttack.AccuracyBonus, enemy.Def.Evasion)
+	if not hit then
+		sendAll({ Type="Hit", Source=plr.UserId, Target=enemy.Guid, Amount=0, Kind="Miss" })
+		return
+	end
+
+	-- Damage
+	local dmg = computePhysicalDamage(stats.Attack, enemy.Def.Defense, job.AutoAttack.Power)
+	local remaining = EnemyModule.DamageEnemy(enemy.Guid, dmg)
+
+	-- TP gain
+	CharacterData.AddTP(plr, job.AutoAttack.TPgain)
+
+	sendAll({
+		Type="Hit",
+		Source=plr.UserId,
+		Target=enemy.Guid,
+		Amount=dmg,
+		Kind="Auto",
+		EnemyHP=remaining,
+	})
+
+	if remaining <= 0 then
+		onEnemyKilled(plr, enemy)
+	end
+end
+
+local function enemyAutoAttack(enemy: EnemyModule.EnemyState)
+	if not enemy.TargetUserId or not enemy.Alive then return end
+	if now() < enemy.NextAttackAt then return end
+
+	local plr = Players:GetPlayerByUserId(enemy.TargetUserId)
+	if not plr or not isAliveCharacter(plr) then
+		enemy.TargetUserId = nil
+		return
+	end
+
+	local profOk = CharacterData.HasProfile(plr)
+	if not profOk then return end
+
+	-- Range check
+	if distanceToEnemy(plr, enemy) > 12 then
+		return
+	end
+
+	enemy.NextAttackAt = now() + enemy.Def.AutoAttackDelay
+
+	local stats = CharacterData.GetDerivedStats(plr)
+	local hit = hitCheck(enemy.Def.Accuracy, stats.Evasion)
+	if not hit then
+		sendAll({ Type="Hit", Source=enemy.Guid, Target=plr.UserId, Amount=0, Kind="EnemyMiss" })
+		return
+	end
+
+	local dmg = computePhysicalDamage(enemy.Def.Attack, stats.Defense, 1.0)
+	local prof = CharacterData.GetProfile(plr)
+	CharacterData.SetHP(plr, prof.HP - dmg)
+
+	sendAll({ Type="Hit", Source=enemy.Guid, Target=plr.UserId, Amount=dmg, Kind="EnemyAuto", PlayerHP=CharacterData.GetProfile(plr).HP })
+end
+
+local function applyUtilitySkill(plr: Player, skill: JobSystem.SkillDef)
+	local prof = CharacterData.GetProfile(plr)
+	local stats = CharacterData.GetDerivedStats(plr)
+
+	if skill.Id == "WS_GUARD" then
+		-- Simple: heal a bit + reduce TP (stance vibe)
+		CharacterData.SetHP(plr, prof.HP + math.floor(stats.MAXHP * 0.12))
+		sendAll({ Type="Skill", Source=plr.UserId, Target=plr.UserId, SkillId=skill.Id, Amount=0, Note="Guard" })
+	elseif skill.Id == "WS_FOCUS" then
+		CharacterData.AddTP(plr, 40)
+		sendAll({ Type="Skill", Source=plr.UserId, Target=plr.UserId, SkillId=skill.Id, Amount=0, Note="Focus" })
+	elseif skill.Id == "WS_CURE" then
+		local heal = math.floor(stats.MND * skill.Power + 15)
+		CharacterData.SetHP(plr, prof.HP + heal)
+		sendAll({ Type="Skill", Source=plr.UserId, Target=plr.UserId, SkillId=skill.Id, Amount=heal, Kind="Heal" })
+	elseif skill.Id == "WS_SHIELD" then
+		-- Simple: restore MP a bit (Phase 1 placeholder)
+		CharacterData.SetMP(plr, prof.MP + math.floor(stats.MAXMP * 0.18))
+		sendAll({ Type="Skill", Source=plr.UserId, Target=plr.UserId, SkillId=skill.Id, Amount=0, Note="Ward" })
+	elseif skill.Id == "WS_EVADE" then
+		-- Simple: quick heal + small TP refund to feel "escape-y"
+		CharacterData.SetHP(plr, prof.HP + math.floor(stats.MAXHP * 0.08))
+		CharacterData.AddTP(plr, 20)
+		sendAll({ Type="Skill", Source=plr.UserId, Target=plr.UserId, SkillId=skill.Id, Amount=0, Note="Evade" })
+	else
+		sendPlayerUpdate(plr, { Type="Error", Message="Utility skill not implemented." })
+	end
+end
+
+local function useSkill(plr: Player, skillId: string)
+	if not CharacterData.HasProfile(plr) then return end
+	local pst = getState(plr)
+	local prof = CharacterData.GetProfile(plr)
+	local job = JobSystem.GetJob(prof.JobId)
+	local skill = JobSystem.GetSkill(prof.JobId, skillId)
+	if not skill then
+		sendPlayerUpdate(plr, { Type="Error", Message="Unknown skill for your job." })
+		return
+	end
+
+	-- Cooldown check
+	local cdReadyAt = pst.Cooldowns[skillId] or 0
+	if now() < cdReadyAt then
+		sendPlayerUpdate(plr, { Type="Error", Message="Skill on cooldown." })
+		return
+	end
+
+	-- TP check
+	if prof.TP < skill.TPcost then
+		sendPlayerUpdate(plr, { Type="Error", Message="Not enough TP." })
+		return
+	end
+
+	-- Spend TP
+	CharacterData.AddTP(plr, -skill.TPcost)
+
+	-- Start cooldown
+	pst.Cooldowns[skillId] = now() + skill.Cooldown
+
+	-- Utility skills (self)
+	if skill.Kind == "Utility" then
+		applyUtilitySkill(plr, skill)
+		return
+	end
+
+	-- Needs an enemy target
+	if not pst.TargetGuid then
+		sendPlayerUpdate(plr, { Type="Error", Message="No target." })
+		return
+	end
+
+	local enemy = EnemyModule.GetEnemyState(pst.TargetGuid)
+	if not enemy or not enemy.Alive then
+		sendPlayerUpdate(plr, { Type="Error", Message="Target invalid." })
+		return
+	end
+
+	-- Range check
+	if distanceToEnemy(plr, enemy) > 14 then
+		sendPlayerUpdate(plr, { Type="Error", Message="Out of range." })
+		return
+	end
+
+	local stats = CharacterData.GetDerivedStats(plr)
+
+	-- Hit check
+	local hit = hitCheck(stats.Accuracy, enemy.Def.Evasion)
+	if not hit then
+		sendAll({ Type="Skill", Source=plr.UserId, Target=enemy.Guid, SkillId=skill.Id, Amount=0, Kind="Miss" })
+		return
+	end
+
+	local dmg = 0
+	if skill.Kind == "Physical" then
+		dmg = computePhysicalDamage(stats.Attack, enemy.Def.Defense, skill.Power)
+	else
+		dmg = computeMagicalDamage(stats.MagicAttack, enemy.Def.Defense, skill.Power)
+	end
+
+	local remaining = EnemyModule.DamageEnemy(enemy.Guid, dmg)
+	sendAll({ Type="Skill", Source=plr.UserId, Target=enemy.Guid, SkillId=skill.Id, Amount=dmg, EnemyHP=remaining })
+
+	if remaining <= 0 then
+		onEnemyKilled(plr, enemy)
+	end
+end
+
+local function setTarget(plr: Player, targetGuid: string?)
+	local pst = getState(plr)
+	if targetGuid == nil or targetGuid == "" then
+		pst.TargetGuid = nil
+		pst.InCombat = false
+		return
+	end
+
+	local enemy = EnemyModule.GetEnemyState(targetGuid)
+	if not enemy or not enemy.Alive then
+		sendPlayerUpdate(plr, { Type="Error", Message="Invalid target." })
+		return
+	end
+
+	pst.TargetGuid = targetGuid
+	pst.InCombat = true
+
+	-- Encourage enemy to aggro you when you target/engage
+	enemy.TargetUserId = plr.UserId
+
+	sendPlayerUpdate(plr, { Type="TargetSet", Guid=targetGuid })
+end
+
+CombatRequest.OnServerEvent:Connect(function(plr: Player, action: any)
+	if type(action) ~= "table" then return end
+	if not CharacterData.HasProfile(plr) then
+		-- Players must create a character first
+		sendPlayerUpdate(plr, { Type="Error", Message="Create your character first." })
+		return
+	end
+
+	local t = action.Type
+	if t == "SetTarget" then
+		setTarget(plr, action.Guid)
+	elseif t == "UseSkill" then
+		if type(action.SkillId) == "string" then
+			useSkill(plr, action.SkillId)
+		end
+	elseif t == "ClearTarget" then
+		setTarget(plr, nil)
+	end
+end)
+
+-- Heartbeat: drive auto-attacks both directions
+RunService.Heartbeat:Connect(function(_dt)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if CharacterData.HasProfile(plr) then
+			local pst = getState(plr)
+			if pst.InCombat then
+				tryAutoAttack(plr, pst)
+			end
+		end
+	end
+
+	for _, enemy in pairs(EnemyModule.ListActive()) do
+		if enemy.Alive then
+			enemyAutoAttack(enemy)
+		end
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+	PLAYER_STATE[plr.UserId] = nil
+end)
+
+return Combat
+
+================================================
+
+FILE 5/6: ServerBootstrap
+Location: ServerScriptService/ServerBootstrap
+Lines: 240
+
+--!strict
+-- EnemyModule.lua
+-- Spawns enemies as Models with an internal state table.
+-- Provides: SpawnEnemy, GetEnemyState, DamageEnemy, DespawnEnemy, simple AI leash.
+
+local RunService = game:GetService("RunService")
+local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
+
+local EnemyModule = {}
+
+export type EnemyDef = {
+	Id: string,
+	DisplayName: string,
+	Level: number,
+	MaxHP: number,
+	Attack: number,
+	Defense: number,
+	Accuracy: number,
+	Evasion: number,
+	XPValue: number,
+	AutoAttackDelay: number,
+	TPgainOnHit: number,
+	MoveSpeed: number,
+	LeashRange: number,
+	AggroRange: number,
+}
+
+export type EnemyState = {
+	Guid: string,
+	Def: EnemyDef,
+	Model: Model,
+	HP: number,
+	SpawnCFrame: CFrame,
+	TargetUserId: number?,
+	NextAttackAt: number,
+	Alive: boolean,
+}
+
+local ENEMIES: { [string]: EnemyDef } = {
+	Rootling = {
+		Id="Rootling", DisplayName="Rootling",
+		Level=1, MaxHP=80, Attack=8, Defense=5, Accuracy=9, Evasion=6,
+		XPValue=30, AutoAttackDelay=2.4, TPgainOnHit=10,
+		MoveSpeed=10, LeashRange=90, AggroRange=40,
+	},
+	SapStalker = {
+		Id="SapStalker", DisplayName="Sap Stalker",
+		Level=3, MaxHP=140, Attack=12, Defense=8, Accuracy=11, Evasion=10,
+		XPValue=55, AutoAttackDelay=2.0, TPgainOnHit=11,
+		MoveSpeed=12, LeashRange=110, AggroRange=55,
+	},
+	ThornBeast = {
+		Id="ThornBeast", DisplayName="Thorn Beast",
+		Level=5, MaxHP=260, Attack=18, Defense=12, Accuracy=12, Evasion=8,
+		XPValue=95, AutoAttackDelay=2.6, TPgainOnHit=12,
+		MoveSpeed=9, LeashRange=130, AggroRange=60,
+	},
+}
+
+local ACTIVE: { [string]: EnemyState } = {}
+
+local function guid(): string
+	return tostring(math.random(100000, 999999)) .. "-" .. tostring(os.clock())
+end
+
+local function makeEnemyModel(def: EnemyDef): Model
+	-- Simple placeholder model: a Part with Humanoid for pathing + health display.
+	local m = Instance.new("Model")
+	m.Name = def.DisplayName
+
+	local root = Instance.new("Part")
+	root.Name = "HumanoidRootPart"
+	root.Size = Vector3.new(3, 3, 3)
+	root.Anchored = false
+	root.CanCollide = true
+	root.Parent = m
+
+	local hum = Instance.new("Humanoid")
+	hum.Name = "Humanoid"
+	hum.MaxHealth = def.MaxHP
+	hum.Health = def.MaxHP
+	hum.WalkSpeed = def.MoveSpeed
+	hum.Parent = m
+
+	m.PrimaryPart = root
+
+	-- Make it stand up
+	local head = Instance.new("Part")
+	head.Name = "Head"
+	head.Size = Vector3.new(2, 1, 2)
+	head.CanCollide = true
+	head.Parent = m
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = root
+	weld.Part1 = head
+	weld.Parent = root
+	head.Position = root.Position + Vector3.new(0, 2, 0)
+
+	return m
+end
+
+function EnemyModule.GetEnemyDef(enemyId: string): EnemyDef
+	local def = ENEMIES[enemyId]
+	assert(def, "Unknown enemyId: " .. enemyId)
+	return def
+end
+
+function EnemyModule.GetEnemyState(enemyGuid: string): EnemyState?
+	return ACTIVE[enemyGuid]
+end
+
+function EnemyModule.ListActive(): { [string]: EnemyState }
+	return ACTIVE
+end
+
+function EnemyModule.SpawnEnemy(enemyId: string, spawnCFrame: CFrame): EnemyState
+	local def = EnemyModule.GetEnemyDef(enemyId)
+	local m = makeEnemyModel(def)
+	m:PivotTo(spawnCFrame)
+	m.Parent = workspace
+
+	local g = guid()
+	local st: EnemyState = {
+		Guid = g,
+		Def = def,
+		Model = m,
+		HP = def.MaxHP,
+		SpawnCFrame = spawnCFrame,
+		TargetUserId = nil,
+		NextAttackAt = 0,
+		Alive = true,
+	}
+
+	ACTIVE[g] = st
+
+	-- Cleanup on humanoid death (e.g., if something else kills it)
+	local hum = m:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Died:Connect(function()
+			if ACTIVE[g] then
+				EnemyModule.DespawnEnemy(g, 2)
+			end
+		end)
+	end
+
+	return st
+end
+
+function EnemyModule.DamageEnemy(enemyGuid: string, amount: number): number
+	local st = ACTIVE[enemyGuid]
+	if not st or not st.Alive then return 0 end
+	amount = math.max(0, math.floor(amount))
+	if amount == 0 then return 0 end
+
+	st.HP = math.max(0, st.HP - amount)
+
+	local hum = st.Model:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Health = st.HP
+	end
+
+	if st.HP <= 0 then
+		st.Alive = false
+	end
+	return st.HP
+end
+
+function EnemyModule.DespawnEnemy(enemyGuid: string, delaySeconds: number?)
+	local st = ACTIVE[enemyGuid]
+	if not st then return end
+	ACTIVE[enemyGuid] = nil
+
+	if st.Model then
+		if delaySeconds and delaySeconds > 0 then
+			Debris:AddItem(st.Model, delaySeconds)
+		else
+			st.Model:Destroy()
+		end
+	end
+end
+
+local function nearestPlayerTo(pos: Vector3, range: number): Player?
+	local best: Player? = nil
+	local bestDist = range
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local ch = plr.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		if hrp and hum and hum.Health > 0 then
+			local d = (hrp.Position - pos).Magnitude
+			if d <= bestDist then
+				bestDist = d
+				best = plr
+			end
+		end
+	end
+	return best
+end
+
+-- Very simple server AI: acquire target in aggro range; leash back if too far.
+RunService.Heartbeat:Connect(function(_dt)
+	for _, st in pairs(ACTIVE) do
+		if st.Model and st.Model.Parent and st.Alive then
+			local root = st.Model.PrimaryPart
+			local hum = st.Model:FindFirstChildOfClass("Humanoid")
+			if not root or not hum then
+				continue
+			end
+
+			local distFromSpawn = (root.Position - st.SpawnCFrame.Position).Magnitude
+			if distFromSpawn > st.Def.LeashRange then
+				st.TargetUserId = nil
+				hum:MoveTo(st.SpawnCFrame.Position)
+				continue
+			end
+
+			-- Acquire target if none
+			if not st.TargetUserId then
+				local p = nearestPlayerTo(root.Position, st.Def.AggroRange)
+				if p then
+					st.TargetUserId = p.UserId
+				end
+			else
+				local p = Players:GetPlayerByUserId(st.TargetUserId)
+				local ch = p and p.Character
+				local phrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local phum = ch and ch:FindFirstChildOfClass("Humanoid")
+				if (not p) or (not phrp) or (not phum) or phum.Health <= 0 then
+					st.TargetUserId = nil
+				else
+					hum:MoveTo(phrp.Position)
+				end
+			end
+		end
+	end
+end)
+
+return EnemyModule
+
+================================================
+
+FILE 6/6: LocalCharacterCreate
+Location: StarterGui/CharacterCreateGui/LocalScript
+Lines: 77
+
+--!strict
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local CreateCharacter = Remotes:WaitForChild("CreateCharacter") :: RemoteEvent
+local CombatRequest = Remotes:WaitForChild("CombatRequest") :: RemoteEvent
+local CombatUpdate = Remotes:WaitForChild("CombatUpdate") :: RemoteEvent
+
+local gui = script.Parent
+local frame = gui:WaitForChild("Frame")
+
+local currentJobId: string? = nil
+local skills: {string} = {}
+
+local function wire(btnName: string, jobId: string)
+	local btn = frame:WaitForChild(btnName)
+	btn.MouseButton1Click:Connect(function()
+		currentJobId = jobId
+		CreateCharacter:FireServer({ Name = player.Name, JobId = jobId })
+	end)
+end
+
+wire("WarriorBtn", "Warrior")
+wire("MonkBtn", "Monk")
+wire("WhiteMageBtn", "WhiteMage")
+wire("BlackMageBtn", "BlackMage")
+wire("ThiefBtn", "Thief")
+
+CombatUpdate.OnClientEvent:Connect(function(payload)
+	if type(payload) ~= "table" then return end
+	if payload.Type == "Profile" then
+		-- hide create UI
+		gui.Enabled = false
+
+		-- grab two skills for hotkeys
+		local prof = payload.Profile
+		local jobs = payload.Jobs
+		local job = jobs[prof.JobId]
+		skills = {}
+		for _, sk in ipairs(job.Skills) do
+			table.insert(skills, sk.Id)
+		end
+	elseif payload.Type == "Error" then
+		warn(payload.Message)
+	end
+end)
+
+-- Click enemy to target
+local mouse = player:GetMouse()
+mouse.Button1Down:Connect(function()
+	local target = mouse.Target
+	if not target then return end
+	local model = target:FindFirstAncestorOfClass("Model")
+	if not model then return end
+
+	-- EnemyModule creates model names; we need the GUID from server,
+	-- but for this Phase 1 demo we'll use an Attribute you can add later.
+	-- For now: target by scanning for a StringValue named Guid if you add it,
+	-- or you can extend EnemyModule to set model:SetAttribute("Guid", guid).
+	local guid = model:GetAttribute("Guid")
+	if type(guid) == "string" and guid ~= "" then
+		CombatRequest:FireServer({ Type="SetTarget", Guid=guid })
+	end
+end)
+
+-- Hotkeys: 1/2 to use your job's first two skills
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == Enum.KeyCode.One then
+		if skills[1] then CombatRequest:FireServer({ Type="UseSkill", SkillId=skills[1] }) end
+	elseif input.KeyCode == Enum.KeyCode.Two then
+		if skills[2] then CombatRequest:FireServer({ Type="UseSkill", SkillId=skills[2] }) end
+	end
+end)
+
+================================================
+
+DONE! All 1,358 lines ready to copy.
+
+See IMPORT_GUIDE.md for step-by-step Roblox Studio setup instructions.
